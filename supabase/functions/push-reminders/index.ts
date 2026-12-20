@@ -1,0 +1,143 @@
+// AM Operations — reminders sent as push notifications, even when the app is closed.
+// Called every 5 minutes by pg_cron (header x-cron-secret), and by the app for a test
+// notification (Authorization: Bearer <user JWT>, body {"action":"test"}).
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import webpush from 'npm:web-push@3.6.7';
+
+const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+const WINDOW = 15 * 60_000; // an event is sent if it fell due in the last 15 minutes
+const MAX_PER_RUN = 4;      // more than this → one grouped notification
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+
+type Lang = 'fr' | 'en' | 'ar';
+type Prefs = { lang?: Lang; quietStart?: string; quietEnd?: string; tz?: number; cats?: Record<string, boolean> };
+type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; prefs: Prefs };
+type Ev = { key: string; at: number; cat: string; title: string; body: string; url: string };
+type Rec = Record<string, unknown>;
+
+const T: Record<string, [string, string, string]> = {
+  task: ['Échéance : ', 'Due: ', 'موعد مهمة: '],
+  call: ['Rappeler : ', 'Call back: ', 'أعد الاتصال: '],
+  note: ['Rappel : ', 'Reminder: ', 'تذكير: '],
+  key: ['Clé à récupérer : ', 'Key due back: ', 'مفتاح يجب استرجاعه: '],
+  holder: ['Chez ', 'With ', 'عند '],
+  digest: ['Votre journée', 'Your day', 'يومك'],
+  overdue: [' tâche(s) en retard', ' overdue task(s)', ' مهمة متأخرة'],
+  today: [' échéance(s) aujourd’hui', ' due today', ' موعد اليوم'],
+  callbacks: [' appel(s) à rappeler', ' call(s) to return', ' مكالمة يجب إعادتها'],
+  docs: [' document(s) véhicule à renouveler (≤ 7 j)', ' vehicle document(s) to renew (≤ 7 d)', ' وثيقة مركبة يجب تجديدها (≤ 7 أيام)'],
+  more: [' rappels', ' reminders', ' تذكيرات'],
+  test: ['Test réussi ✅', 'Test passed ✅', 'نجح الاختبار ✅'],
+  testBody: ['Les rappels arriveront ici, même application fermée.', 'Reminders will arrive here, even with the app closed.', 'ستصلك التذكيرات هنا حتى والتطبيق مغلق.']
+};
+const tr = (k: string, l: Lang) => T[k][l === 'en' ? 1 : l === 'ar' ? 2 : 0];
+const hm = (s = '00:00') => { const [h, m] = s.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const localMin = (ts: number, tz: number) => { const d = new Date(ts + tz * 60_000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+const localDate = (ts: number, tz: number) => new Date(ts + tz * 60_000).toISOString().slice(0, 10);
+function quiet(p: Prefs, ts: number) {
+  const a = hm(p.quietStart || '21:00'), b = hm(p.quietEnd || '06:00'), c = localMin(ts, p.tz ?? 60);
+  return a === b ? false : a < b ? c >= a && c < b : c >= a || c < b;
+}
+
+function events(recs: { tbl: string; data: Rec }[], p: Prefs, now: number): Ev[] {
+  const l = p.lang || 'fr', cats = p.cats || {}, tz = p.tz ?? 60, out: Ev[] = [];
+  const on = (c: string) => cats[c] !== false;
+  let overdue = 0, today = 0, callbacks = 0, docs = 0;
+  const day = localDate(now, tz);
+  for (const { tbl, data: d } of recs) {
+    if (d.demo) continue;
+    if (tbl === 'tasks' && typeof d.deadline === 'number' && !['done', 'cancelled'].includes(String(d.status))) {
+      if (on('tasks')) out.push({ key: `task:${d.id}:${d.deadline}`, at: d.deadline, cat: 'tasks', title: tr('task', l) + d.title, body: String(d.code || ''), url: `/#/task/${d.id}` });
+      if (d.deadline < now) overdue++; else if (localDate(d.deadline, tz) === day) today++;
+    }
+    if (tbl === 'calls' && d.callbackRequired && typeof d.callbackAt === 'number' && d.status !== 'resolved') {
+      if (on('calls')) out.push({ key: `call:${d.id}:${d.callbackAt}`, at: d.callbackAt, cat: 'calls', title: tr('call', l) + d.callerName, body: String(d.subject || '') + (d.phone ? ` · ${d.phone}` : ''), url: `/#/call/${d.id}` });
+      if (d.callbackAt <= now + 86_400_000) callbacks++;
+    }
+    if (tbl === 'notes' && d.kind === 'reminder' && typeof d.remindAt === 'number' && !d.done && on('reminders')) {
+      out.push({ key: `note:${d.id}:${d.remindAt}`, at: d.remindAt, cat: 'reminders', title: tr('note', l) + String(d.text).split('\n')[0].slice(0, 80), body: '', url: '/#/notes' });
+    }
+    if (tbl === 'keys' && typeof d.expectedReturnAt === 'number' && ['driver', 'manager', 'awaiting_return'].includes(String(d.status)) && on('keys')) {
+      out.push({ key: `key:${d.id}:${d.expectedReturnAt}`, at: d.expectedReturnAt, cat: 'keys', title: tr('key', l) + d.description, body: d.holder ? tr('holder', l) + d.holder : '', url: `/#/key/${d.id}` });
+    }
+    if (tbl === 'vehicles' && on('vehicles')) {
+      for (const f of ['insuranceExpiry', 'inspectionExpiry']) if (typeof d[f] === 'number' && (d[f] as number) < now + 7 * 86_400_000) docs++;
+    }
+  }
+  // Morning summary at 07:30 local time (sent once a day, only if there is something to say).
+  const m = localMin(now, tz);
+  if (m >= hm('07:30') && m < hm('07:30') + 15) {
+    const lines = [overdue && overdue + tr('overdue', l), today && today + tr('today', l), callbacks && callbacks + tr('callbacks', l), docs && docs + tr('docs', l)].filter(Boolean);
+    if (lines.length) out.push({ key: `digest:${day}`, at: now, cat: 'digest', title: tr('digest', l), body: lines.join(' · '), url: '/#/' });
+  }
+  return out.filter((e) => e.at <= now && e.at > now - WINDOW);
+}
+
+async function send(cfg: Record<string, string>, s: Sub, payload: unknown): Promise<boolean> {
+  try {
+    await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload), {
+      vapidDetails: { subject: 'mailto:noreply@laremchabou-glitch.github.io', publicKey: cfg.vapid_public, privateKey: cfg.vapid_private },
+      TTL: 3600, urgency: 'high'
+    });
+    return true;
+  } catch (e) {
+    const code = (e as { statusCode?: number }).statusCode;
+    if (code === 404 || code === 410) await sb.from('push_subscriptions').delete().eq('endpoint', s.endpoint); // phone unsubscribed
+    else console.error('push failed', code, (e as Error).message);
+    return false;
+  }
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+  const { data: cfg, error } = await sb.rpc('push_config');
+  if (error || !cfg?.vapid_private) return json({ error: 'config' }, 500);
+  const now = Date.now();
+
+  // Test from the app: the signed-in user only.
+  const body = await req.json().catch(() => ({}));
+  if (body?.action === 'test') {
+    const jwt = (req.headers.get('authorization') || '').replace(/^Bearer /i, '');
+    const { data: u } = await sb.auth.getUser(jwt);
+    if (!u?.user) return json({ error: 'auth' }, 401);
+    const { data: subs } = await sb.from('push_subscriptions').select('*').eq('user_id', u.user.id);
+    let ok = 0;
+    for (const s of (subs || []) as Sub[]) {
+      const l = s.prefs?.lang || 'fr';
+      if (await send(cfg, s, { title: tr('test', l), body: tr('testBody', l), url: '/#/', tag: 'test' })) ok++;
+    }
+    return json({ sent: ok, devices: subs?.length || 0 });
+  }
+
+  // Scheduled run (and a self-test of the signing/encryption, server only).
+  if (req.headers.get('x-cron-secret') !== cfg.push_cron) return json({ error: 'forbidden' }, 403);
+  if (body?.action === 'selftest' && body.sub) {
+    try {
+      await webpush.sendNotification(body.sub, JSON.stringify({ title: 'selftest' }), { vapidDetails: { subject: 'mailto:noreply@laremchabou-glitch.github.io', publicKey: cfg.vapid_public, privateKey: cfg.vapid_private } });
+      return json({ ok: true });
+    } catch (e) { return json({ statusCode: (e as { statusCode?: number }).statusCode, message: (e as Error).message }); }
+  }
+  const { data: subs } = await sb.from('push_subscriptions').select('*');
+  const byUser = new Map<string, Sub[]>();
+  for (const s of (subs || []) as Sub[]) byUser.set(s.user_id, [...(byUser.get(s.user_id) || []), s]);
+  let sent = 0;
+  for (const [uid, list] of byUser) {
+    const { data: recs } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).in('tbl', ['tasks', 'calls', 'notes', 'keys', 'vehicles']);
+    const p = list[0].prefs || {};
+    if (quiet(p, now)) continue; // quiet hours: the morning summary covers what was missed
+    const evs = events((recs || []) as { tbl: string; data: Rec }[], p, now);
+    if (!evs.length) continue;
+    // claim the keys first, so two overlapping runs never send the same reminder
+    const { data: claimed } = await sb.from('push_sent').upsert(evs.map((e) => ({ user_id: uid, key: e.key })), { onConflict: 'user_id,key', ignoreDuplicates: true }).select('key');
+    const fresh = evs.filter((e) => claimed?.some((c) => c.key === e.key));
+    if (!fresh.length) continue;
+    const l = p.lang || 'fr';
+    const msgs = fresh.length > MAX_PER_RUN
+      ? [{ title: fresh.length + tr('more', l), body: fresh.map((e) => e.title).join(' · ').slice(0, 300), url: '/#/notifications', tag: 'group' }]
+      : fresh.map((e) => ({ title: e.title, body: e.body, url: e.url, tag: e.key }));
+    for (const s of list) for (const m of msgs) if (await send(cfg, s, m)) sent++;
+  }
+  await sb.from('push_sent').delete().lt('sent_at', new Date(now - 30 * 86_400_000).toISOString());
+  return json({ sent });
+});
