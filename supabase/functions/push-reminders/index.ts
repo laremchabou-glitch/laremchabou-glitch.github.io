@@ -166,8 +166,10 @@ Deno.serve(async (req) => {
     const { data: recs } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).in('tbl', ['tasks', 'calls', 'notes', 'keys', 'vehicles']);
     const tg = tgBy.get(uid);
     const p = list[0]?.prefs || tg?.prefs || {};
-    if (quiet(p, now)) continue; // quiet hours: the morning summary covers what was missed
-    const evs = events((recs || []) as { tbl: string; data: Rec }[], p, now);
+    // Quiet hours: only the reminders you set yourself at a precise time still go out;
+    // deadlines, call-backs and keys wait for the morning summary.
+    const isQuiet = quiet(p, now);
+    const evs = events((recs || []) as { tbl: string; data: Rec }[], p, now).filter((e) => !isQuiet || e.cat === 'reminders');
     if (!evs.length) continue;
     // claim the keys first, so two overlapping runs never send the same reminder
     const { data: claimed } = await sb.from('push_sent').upsert(evs.map((e) => ({ user_id: uid, key: e.key })), { onConflict: 'user_id,key', ignoreDuplicates: true }).select('key');
