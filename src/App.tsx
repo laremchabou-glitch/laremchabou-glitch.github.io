@@ -99,7 +99,7 @@ export function App() {
     case 'expense': page = <ExpenseDetail key={id} d={d} id={id} />; break;
     case 'cashin': page = <CashInDetail key={id} d={d} id={id} />; break;
     case 'day': page = <Day d={d} />; break;
-    case 'equipment': page = <Equipment d={d} />; break;
+    case 'equipment': page = <Equipment d={d} q={q} />; break;
     case 'emergency': page = <Emergency d={d} />; break;
     case 'notifications': page = <Notifications d={d} />; break;
     case 'search': page = <GlobalSearch d={d} />; break;

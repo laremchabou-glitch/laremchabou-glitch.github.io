@@ -7,10 +7,10 @@ import { db, uid, type Checklist, type Equipment as Eq } from '../db';
 import { Page, Card, Tabs, Empty, Sheet, Field, Toggle, Badge } from '../ui';
 import { dateKey, HOUR, now } from '../utils';
 
-export function Equipment({ d }: { d: Data }) {
+export function Equipment({ d, q }: { d: Data; q?: URLSearchParams }) {
   const { t, fmt, s, toast, confirm } = useApp();
-  const [tab, setTab] = useState<'checklists' | 'equipment'>('checklists');
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'checklists' | 'equipment'>(q?.get('tab') === 'equipment' ? 'equipment' : 'checklists');
+  const [openId, setOpenId] = useState<string | null>(q?.get('open') || null);
   const [editing, setEditing] = useState<Checklist | null>(null);
   const [newEq, setNewEq] = useState('');
   const [newEqElec, setNewEqElec] = useState(false);

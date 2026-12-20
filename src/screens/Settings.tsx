@@ -1,3 +1,4 @@
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, Trash2, Database, ShieldCheck, Bell, Globe, Palette, User, Clock, FlaskConical, Info, HardDrive } from 'lucide-react';
 import { useApp, ALERT_CATS, DEFAULT_SETTINGS, persistSettings, type Settings as S } from '../store';
@@ -120,6 +121,7 @@ export function Settings() {
         )}
         <PushBlock />
         <TelegramBlock />
+        <RoutineBlock />
         <div className="grid2">
           <Field label={t('set.quietStart')}><input className="input" type="time" value={s.quietStart} onChange={(e) => set({ quietStart: e.target.value })} /></Field>
           <Field label={t('set.quietEnd')}><input className="input" type="time" value={s.quietEnd} onChange={(e) => set({ quietEnd: e.target.value })} /></Field>
@@ -228,7 +230,7 @@ function PushBlock() {
   const [busy, setBusy] = useState(false);
   useEffect(() => { void pushEnabled().then(setOn); }, []);
   // keep language, quiet hours and categories up to date in the cloud
-  const sig = JSON.stringify([s.lang, s.quietStart, s.quietEnd, s.notif]);
+  const sig = JSON.stringify([s.lang, s.quietStart, s.quietEnd, s.notif, s.workStart, s.workEnd, s.chargeHours, s.routines]);
   useEffect(() => { if (cloud.signedIn) { const id = window.setTimeout(() => void syncPushPrefs(s), 1500); return () => window.clearTimeout(id); } }, [sig, cloud.signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!pushSupported()) return null;
   return (
@@ -304,6 +306,36 @@ function TelegramBlock() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Which routine reminders the cloud sends (morning checklist, end of day, devices to charge). */
+function RoutineBlock() {
+  const { t, s, set } = useApp();
+  const checklists = useLiveQuery(() => db.checklists.toArray().then((l) => l.sort((a, b) => a.order - b.order)), []) || [];
+  const cloud = useSync();
+  if (!cloud.signedIn) return null;
+  const r = s.routines;
+  const upd = (p: Partial<typeof r>) => set({ routines: { ...r, ...p } });
+  return (
+    <div className="push-block">
+      <hr />
+      <p className="small"><b>{t('rt.title')}</b></p>
+      <p className="small muted">{t('rt.help')}</p>
+      <Toggle checked={r.morning} label={t('rt.morning')} onChange={(v) => upd({ morning: v })} />
+      {r.morning && checklists.length > 0 && (
+        <Field label={t('rt.list')}>
+          <select className="input" value={r.morningList} onChange={(e) => upd({ morningList: e.target.value })}>
+            {checklists.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Field>
+      )}
+      <Toggle checked={r.evening} label={t('rt.evening')} onChange={(v) => upd({ evening: v })} />
+      <div className="row gap-s" style={{ alignItems: 'center' }}>
+        <Toggle checked={r.charge} label={t('rt.charge')} onChange={(v) => upd({ charge: v })} />
+        {r.charge && <input className="input" type="time" style={{ width: 120 }} value={r.chargeAt} onChange={(e) => upd({ chargeAt: e.target.value || '20:00' })} />}
+      </div>
     </div>
   );
 }

@@ -18,6 +18,8 @@ export interface Settings {
   quietEnd: string;
   driving: boolean;
   chargeHours: number;
+  /** Routine reminders sent by the cloud (Telegram / push): morning checklist, end of day, charging. */
+  routines: { morning: boolean; morningList: string; evening: boolean; charge: boolean; chargeAt: string };
   cashFloat: number; // fixed fund amount (imprest), 0 = not fixed
   cashLow: number; // low-balance alert threshold
   cashMax: number; // max amount per expense without manager approval, 0 = none
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quietEnd: '06:00',
   driving: false,
   chargeHours: 20,
+  routines: { morning: true, morningList: 'cl-room', evening: true, charge: true, chargeAt: '20:00' },
   cashFloat: 0,
   cashLow: 5000,
   cashMax: 0,
@@ -49,7 +52,7 @@ function loadSettings(): Settings {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      return { ...DEFAULT_SETTINGS, ...s, notif: { ...DEFAULT_SETTINGS.notif, ...(s.notif || {}) } };
+      return { ...DEFAULT_SETTINGS, ...s, notif: { ...DEFAULT_SETTINGS.notif, ...(s.notif || {}) }, routines: { ...DEFAULT_SETTINGS.routines, ...(s.routines || {}) } };
     }
   } catch { /* storage unavailable */ }
   return DEFAULT_SETTINGS;

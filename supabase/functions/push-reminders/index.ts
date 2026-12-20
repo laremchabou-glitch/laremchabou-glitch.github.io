@@ -12,7 +12,11 @@ const MAX_PER_RUN = 4;      // more than this → one grouped notification
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 
 type Lang = 'fr' | 'en' | 'ar';
-type Prefs = { lang?: Lang; quietStart?: string; quietEnd?: string; tz?: number; cats?: Record<string, boolean> };
+type Prefs = {
+  lang?: Lang; quietStart?: string; quietEnd?: string; tz?: number; cats?: Record<string, boolean>;
+  workStart?: string; workEnd?: string; chargeHours?: number;
+  routines?: { morning?: boolean; morningList?: string; evening?: boolean; charge?: boolean; chargeAt?: string };
+};
 type Sub = { endpoint: string; user_id: string; p256dh: string; auth: string; prefs: Prefs };
 type Ev = { key: string; at: number; cat: string; title: string; body: string; url: string };
 type Rec = Record<string, unknown>;
@@ -34,6 +38,10 @@ const T: Record<string, [string, string, string]> = {
 };
 T.tgLinked = ['Telegram relié ✅ Les rappels AM Operations arriveront ici.', 'Telegram linked ✅ AM Operations reminders will arrive here.', 'تم ربط Telegram ✅ ستصلك تذكيرات AM Operations هنا.'];
 T.open = ['Ouvrir', 'Open', 'فتح'];
+T.morning = ['☀️ ', '☀️ ', '☀️ '];
+T.evening = ['🌙 Fin de journée : ', '🌙 End of day: ', '🌙 نهاية اليوم: '];
+T.charge = ['🔋 À charger ce soir', '🔋 Charge tonight', '🔋 اشحن الليلة'];
+T.left = [' restant(s)', ' left', ' متبقٍ'];
 const APP = 'https://laremchabou-glitch.github.io';
 const tr = (k: string, l: Lang) => T[k][l === 'en' ? 1 : l === 'ar' ? 2 : 0];
 const hm = (s = '00:00') => { const [h, m] = s.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
@@ -68,6 +76,30 @@ function events(recs: { tbl: string; data: Rec }[], p: Prefs, now: number): Ev[]
     if (tbl === 'vehicles' && on('vehicles')) {
       for (const f of ['insuranceExpiry', 'inspectionExpiry']) if (typeof d[f] === 'number' && (d[f] as number) < now + 7 * 86_400_000) docs++;
     }
+  }
+  // Routines: morning checklist, end-of-day checklist, devices to charge (only if something is left).
+  const r = p.routines || {}, at = (hhmm: number) => { const d0 = new Date(now + tz * 60_000); d0.setUTCHours(0, 0, 0, 0); return d0.getTime() - tz * 60_000 + hhmm * 60_000; };
+  const lists = new Map(recs.filter((x) => x.tbl === 'checklists').map((x) => [String(x.data.id), x.data]));
+  const states = new Map(recs.filter((x) => x.tbl === 'checklistStates').map((x) => [String(x.data.id), x.data]));
+  const pending = (id: string) => {
+    const c = lists.get(id) as { name?: string; items?: { id: string; label: string }[] } | undefined;
+    if (!c?.items?.length) return null;
+    const done = new Set(((states.get(`${id}|${day}`) as { checked?: string[] } | undefined)?.checked) || []);
+    const left = c.items.filter((i) => !done.has(i.id));
+    return left.length ? { name: String(c.name), left } : null;
+  };
+  if (r.morning !== false) {
+    const id = r.morningList || 'cl-room', pd = pending(id);
+    if (pd) out.push({ key: `rt-m:${id}:${day}`, at: at(hm(p.workStart || '07:30') - 45), cat: 'routine', title: tr('morning', l) + pd.name, body: pd.left.map((i) => '▫️ ' + i.label).join('\n'), url: `/#/equipment?open=${encodeURIComponent(id)}` });
+  }
+  if (r.evening !== false) {
+    const id = 'cl-eod', pd = pending(id);
+    if (pd) out.push({ key: `rt-e:${day}`, at: at(hm(p.workEnd || '16:30') - 15), cat: 'routine', title: tr('evening', l) + pd.left.length + tr('left', l), body: pd.left.map((i) => '▫️ ' + i.label).join('\n'), url: `/#/equipment?open=${id}` });
+  }
+  if (r.charge !== false) {
+    const limit = (p.chargeHours || 20) * 3_600_000;
+    const due = recs.filter((x) => x.tbl === 'equipment' && x.data.electronic && (!x.data.lastChargedAt || now - Number(x.data.lastChargedAt) > limit)).map((x) => String(x.data.name));
+    if (due.length) out.push({ key: `rt-c:${day}`, at: at(hm(r.chargeAt || '20:00')), cat: 'routine', title: tr('charge', l), body: due.map((n) => '🔌 ' + n).join('\n'), url: '/#/equipment?tab=equipment' });
   }
   // Morning summary at 07:30 local time (sent once a day, only if there is something to say).
   const m = localMin(now, tz);
@@ -163,9 +195,12 @@ Deno.serve(async (req) => {
   for (const uid of tgBy.keys()) if (!byUser.has(uid)) byUser.set(uid, []);
   let sent = 0;
   for (const [uid, list] of byUser) {
-    const { data: recs } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).in('tbl', ['tasks', 'calls', 'notes', 'keys', 'vehicles']);
     const tg = tgBy.get(uid);
     const p = list[0]?.prefs || tg?.prefs || {};
+    const { data: base } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).in('tbl', ['tasks', 'calls', 'notes', 'keys', 'vehicles', 'equipment', 'checklists']).limit(5000);
+    // today's ticks only (one row per list per day, so the table keeps growing)
+    const { data: ticks } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).eq('tbl', 'checklistStates').like('id', `%|${localDate(now, p.tz ?? 60)}`);
+    const recs = [...(base || []), ...(ticks || [])];
     // Quiet hours: only the reminders you set yourself at a precise time still go out;
     // deadlines, call-backs and keys wait for the morning summary.
     const isQuiet = quiet(p, now);
@@ -176,9 +211,13 @@ Deno.serve(async (req) => {
     const fresh = evs.filter((e) => claimed?.some((c) => c.key === e.key));
     if (!fresh.length) continue;
     const l = p.lang || 'fr';
-    const msgs = fresh.length > MAX_PER_RUN
-      ? [{ title: fresh.length + tr('more', l), body: fresh.map((e) => e.title).join(' · ').slice(0, 300), url: '/#/notifications', tag: 'group' }]
-      : fresh.map((e) => ({ title: e.title, body: e.body, url: e.url, tag: e.key }));
+    const rt = fresh.filter((e) => e.cat === 'routine'), other = fresh.filter((e) => e.cat !== 'routine');
+    const msgs = [
+      ...rt.map((e) => ({ title: e.title, body: e.body, url: e.url, tag: e.key })),
+      ...(other.length > MAX_PER_RUN
+        ? [{ title: other.length + tr('more', l), body: other.map((e) => e.title).join(' · ').slice(0, 300), url: '/#/notifications', tag: 'group' }]
+        : other.map((e) => ({ title: e.title, body: e.body, url: e.url, tag: e.key })))
+    ];
     for (const s of list) for (const m of msgs) if (await send(cfg, s, m)) sent++;
     if (tg) for (const m of msgs) if (await tgSend(tg, m, l)) sent++;
   }

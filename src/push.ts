@@ -19,6 +19,7 @@ function key(b64: string) {
 export function pushPrefs(s: Settings) {
   return {
     lang: s.lang, quietStart: s.quietStart, quietEnd: s.quietEnd, tz: -new Date().getTimezoneOffset(),
+    workStart: s.workStart, workEnd: s.workEnd, chargeHours: s.chargeHours, routines: s.routines,
     cats: { tasks: s.notif.tasks, calls: s.notif.calls, keys: s.notif.keys, reminders: s.notif.reminders, vehicles: s.notif.vehicles }
   };
 }
