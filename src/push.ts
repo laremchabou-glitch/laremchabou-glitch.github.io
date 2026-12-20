@@ -53,11 +53,28 @@ export async function disablePush(): Promise<void> {
 
 /** Keep the cloud copy of the language, quiet hours and categories up to date. */
 export async function syncPushPrefs(s: Settings): Promise<void> {
-  const sub = await current();
-  if (!sub) return;
   const be = await getBackend();
-  if (be?.savePush && (await be.userId())) await be.savePush(sub.toJSON(), pushPrefs(s)).catch(() => undefined);
+  if (!be || !(await be.userId())) return;
+  await be.tgPrefs?.(pushPrefs(s)).catch(() => undefined);
+  const sub = await current();
+  if (sub && be.savePush) await be.savePush(sub.toJSON(), pushPrefs(s)).catch(() => undefined);
 }
+
+/* ------------------------------ Telegram ------------------------------ */
+async function be() {
+  const b = await getBackend();
+  if (!b?.tgSave || !(await b.userId())) throw new Error('signin');
+  return b;
+}
+export const tgStatus = async () => (await (await be()).tgGet!()) ?? null;
+export async function tgConnect(token: string, s: Settings) {
+  const b = await be();
+  await b.tgSave!(token.trim(), pushPrefs(s));
+  return b.tgAction!('tg-link');
+}
+export const tgRelink = async () => (await be()).tgAction!('tg-link');
+export const tgTest = async () => (await be()).tgAction!('tg-test');
+export const tgDisconnect = async () => (await be()).tgDelete!();
 
 export async function testPush() {
   const be = await getBackend();

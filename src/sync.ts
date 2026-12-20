@@ -38,6 +38,12 @@ export interface Backend {
   savePush?(sub: PushSubscriptionJSON, prefs: unknown): Promise<void>;
   deletePush?(endpoint: string): Promise<void>;
   testPush?(): Promise<{ sent: number; devices: number }>;
+  /** Telegram reminders from the user's own bot. */
+  tgGet?(): Promise<{ bot_name?: string; chat_id?: number } | null>;
+  tgSave?(token: string, prefs: unknown): Promise<void>;
+  tgPrefs?(prefs: unknown): Promise<void>;
+  tgAction?(action: 'tg-link' | 'tg-test'): Promise<{ ok?: boolean; bot?: string; error?: string }>;
+  tgDelete?(): Promise<void>;
 }
 
 type Win = Window & { __OPS_TEST_BACKEND?: Backend };
@@ -101,6 +107,35 @@ export function getBackend(): Promise<Backend | null> {
         if (!u || !sub.endpoint || !sub.keys) throw new Error('not signed in');
         const { error } = await sb.from('push_subscriptions').upsert({ endpoint: sub.endpoint, user_id: u, p256dh: sub.keys.p256dh, auth: sub.keys.auth, prefs, updated_at: new Date().toISOString() });
         if (error) throw error;
+      },
+      async tgGet() {
+        const u = await uid();
+        if (!u) return null;
+        const { data } = await sb.from('telegram_links').select('bot_name,chat_id').eq('user_id', u).maybeSingle();
+        return data;
+      },
+      async tgSave(token, prefs) {
+        const u = await uid();
+        if (!u) throw new Error('not signed in');
+        const { error } = await sb.from('telegram_links').upsert({ user_id: u, bot_token: token, prefs, chat_id: null, bot_name: null, updated_at: new Date().toISOString() });
+        if (error) throw error;
+      },
+      async tgPrefs(prefs) {
+        const u = await uid();
+        if (u) await sb.from('telegram_links').update({ prefs }).eq('user_id', u);
+      },
+      async tgAction(action) {
+        const { data, error } = await sb.functions.invoke('push-reminders', { body: { action } });
+        if (error) {
+          // the function answers 400 with a reason (bad token, Start not pressed…)
+          const ctx = (error as { context?: Response }).context;
+          try { return (await ctx?.json()) as { error?: string; bot?: string }; } catch { throw error; }
+        }
+        return data as { ok?: boolean; bot?: string };
+      },
+      async tgDelete() {
+        const u = await uid();
+        if (u) await sb.from('telegram_links').delete().eq('user_id', u);
       },
       async deletePush(endpoint) { await sb.from('push_subscriptions').delete().eq('endpoint', endpoint); },
       async testPush() {

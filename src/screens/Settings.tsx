@@ -12,7 +12,7 @@ import { Wallet } from 'lucide-react';
 import { Logo } from '../Logo';
 import { CloudCard, AuthForm } from './Cloud';
 import { markForcePush, resetSyncState, useSync, syncNow } from '../sync';
-import { disablePush, enablePush, pushEnabled, pushSupported, syncPushPrefs, testPush } from '../push';
+import { disablePush, enablePush, pushEnabled, pushSupported, syncPushPrefs, testPush, tgConnect, tgDisconnect, tgRelink, tgStatus, tgTest } from '../push';
 
 export async function exportBackup() {
   const tables: Record<string, unknown[]> = {};
@@ -119,6 +119,7 @@ export function Settings() {
           />
         )}
         <PushBlock />
+        <TelegramBlock />
         <div className="grid2">
           <Field label={t('set.quietStart')}><input className="input" type="time" value={s.quietStart} onChange={(e) => set({ quietStart: e.target.value })} /></Field>
           <Field label={t('set.quietEnd')}><input className="input" type="time" value={s.quietEnd} onChange={(e) => set({ quietEnd: e.target.value })} /></Field>
@@ -228,7 +229,7 @@ function PushBlock() {
   useEffect(() => { void pushEnabled().then(setOn); }, []);
   // keep language, quiet hours and categories up to date in the cloud
   const sig = JSON.stringify([s.lang, s.quietStart, s.quietEnd, s.notif]);
-  useEffect(() => { if (on) { const id = window.setTimeout(() => void syncPushPrefs(s), 1500); return () => window.clearTimeout(id); } }, [sig, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (cloud.signedIn) { const id = window.setTimeout(() => void syncPushPrefs(s), 1500); return () => window.clearTimeout(id); } }, [sig, cloud.signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!pushSupported()) return null;
   return (
     <div className="push-block">
@@ -257,6 +258,50 @@ function PushBlock() {
               try { await testPush(); toast(t('push.testSent')); } catch (e) { console.error(e); toast(t('push.failed')); } finally { setBusy(false); }
             }}><Bell size={16} /> {t('push.test')}</button>
           )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Reminders as Telegram messages from the user's own bot (a smartwatch can show Telegram only). */
+function TelegramBlock() {
+  const { t, s, toast } = useApp();
+  const cloud = useSync();
+  const [st, setSt] = useState<{ bot_name?: string; chat_id?: number } | null>(null);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (cloud.signedIn) void tgStatus().then(setSt).catch(() => undefined); }, [cloud.signedIn]);
+  if (!cloud.signedIn) return null;
+  const linked = !!st?.chat_id;
+  const result = (r: { ok?: boolean; bot?: string; error?: string }) => {
+    if (r.ok) { toast(t('tg.ok')); void tgStatus().then(setSt); setToken(''); }
+    else toast(t(r.error === 'bad-token' ? 'tg.badToken' : r.error === 'no-start' ? 'tg.noStart' : 'push.failed'));
+  };
+  const run = async (f: () => Promise<void>) => { if (busy) return; setBusy(true); try { await f(); } catch (e) { console.error(e); toast(t('push.failed')); } finally { setBusy(false); } };
+  return (
+    <div className="push-block tg-block">
+      <hr />
+      <p className="small"><b>{t('tg.title')}</b></p>
+      {linked ? (
+        <>
+          <p className="small c-green">✓ {t('tg.linked')} @{st?.bot_name}</p>
+          <p className="small muted">{t('tg.watch')}</p>
+          <div className="row gap-s wrap">
+            <button className="btn" disabled={busy} onClick={() => run(async () => { const r = await tgTest(); toast(r.ok ? t('tg.sent') : t('push.failed')); })}>{t('tg.test')}</button>
+            <button className="btn" disabled={busy} onClick={() => run(async () => { await tgDisconnect(); setSt(null); })}>{t('tg.unlink')}</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="small muted" style={{ whiteSpace: 'pre-line' }}>{t('tg.steps')}</p>
+          <Field label={t('tg.token')}>
+            <input className="input" dir="ltr" autoComplete="off" spellCheck={false} value={token} placeholder="123456789:AA…" onChange={(e) => setToken(e.target.value)} />
+          </Field>
+          <div className="row gap-s wrap">
+            <button className="btn primary" disabled={busy || !/^\d+:[\w-]{30,}$/.test(token.trim())} onClick={() => run(async () => result(await tgConnect(token, s)))}>{t('tg.link')}</button>
+            {st && !st.chat_id && <button className="btn" disabled={busy} onClick={() => run(async () => result(await tgRelink()))}>{t('tg.link')} ↻</button>}
+          </div>
         </>
       )}
     </div>

@@ -1,6 +1,8 @@
 // AM Operations — reminders sent as push notifications, even when the app is closed.
 // Called every 5 minutes by pg_cron (header x-cron-secret), and by the app for a test
 // notification (Authorization: Bearer <user JWT>, body {"action":"test"}).
+// Reminders can also go out as Telegram messages from the user's own bot (actions tg-link / tg-test),
+// so a smartwatch that only lists a few apps (Telegram…) shows them.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
@@ -30,6 +32,9 @@ const T: Record<string, [string, string, string]> = {
   test: ['Test réussi ✅', 'Test passed ✅', 'نجح الاختبار ✅'],
   testBody: ['Les rappels arriveront ici, même application fermée.', 'Reminders will arrive here, even with the app closed.', 'ستصلك التذكيرات هنا حتى والتطبيق مغلق.']
 };
+T.tgLinked = ['Telegram relié ✅ Les rappels AM Operations arriveront ici.', 'Telegram linked ✅ AM Operations reminders will arrive here.', 'تم ربط Telegram ✅ ستصلك تذكيرات AM Operations هنا.'];
+T.open = ['Ouvrir', 'Open', 'فتح'];
+const APP = 'https://laremchabou-glitch.github.io';
 const tr = (k: string, l: Lang) => T[k][l === 'en' ? 1 : l === 'ar' ? 2 : 0];
 const hm = (s = '00:00') => { const [h, m] = s.split(':').map(Number); return (h || 0) * 60 + (m || 0); };
 const localMin = (ts: number, tz: number) => { const d = new Date(ts + tz * 60_000); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
@@ -88,6 +93,20 @@ async function send(cfg: Record<string, string>, s: Sub, payload: unknown): Prom
   }
 }
 
+type Tg = { user_id: string; bot_token: string; bot_name?: string; chat_id?: number; prefs: Prefs };
+const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+async function tgCall(token: string, method: string, params: Record<string, unknown> = {}) {
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
+  return await r.json() as { ok: boolean; result?: any; description?: string }; // eslint-disable-line @typescript-eslint/no-explicit-any
+}
+async function tgSend(t: Tg, m: { title: string; body: string; url: string }, l: Lang): Promise<boolean> {
+  if (!t.chat_id) return false;
+  const text = `<b>${esc(m.title)}</b>${m.body ? '\n' + esc(m.body) : ''}\n<a href="${APP}${m.url.replace(/^\//, '/')}">${tr('open', l)} ›</a>`;
+  const r = await tgCall(t.bot_token, 'sendMessage', { chat_id: t.chat_id, text, parse_mode: 'HTML', disable_web_page_preview: true });
+  if (!r.ok) console.error('telegram failed', r.description);
+  return r.ok;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -97,10 +116,28 @@ Deno.serve(async (req) => {
 
   // Test from the app: the signed-in user only.
   const body = await req.json().catch(() => ({}));
-  if (body?.action === 'test') {
+  if (['test', 'tg-link', 'tg-test'].includes(body?.action)) {
     const jwt = (req.headers.get('authorization') || '').replace(/^Bearer /i, '');
     const { data: u } = await sb.auth.getUser(jwt);
     if (!u?.user) return json({ error: 'auth' }, 401);
+    if (body.action !== 'test') {
+      const { data: t } = await sb.from('telegram_links').select('*').eq('user_id', u.user.id).maybeSingle();
+      if (!t) return json({ error: 'no-token' }, 400);
+      const l = (t.prefs?.lang || 'fr') as Lang;
+      if (body.action === 'tg-link') {
+        const me = await tgCall(t.bot_token, 'getMe');
+        if (!me.ok) return json({ error: 'bad-token' }, 400);
+        const up = await tgCall(t.bot_token, 'getUpdates', { limit: 100 });
+        const msgs = ((up.result || []) as any[]).map((x) => x.message).filter((m) => m?.chat?.type === 'private'); // eslint-disable-line @typescript-eslint/no-explicit-any
+        const chat = msgs.length ? msgs[msgs.length - 1].chat.id : t.chat_id;
+        if (!chat) return json({ error: 'no-start', bot: me.result.username }, 400);
+        await sb.from('telegram_links').update({ chat_id: chat, bot_name: me.result.username, updated_at: new Date().toISOString() }).eq('user_id', u.user.id);
+        await tgSend({ ...t, chat_id: chat } as Tg, { title: tr('tgLinked', l), body: '', url: '/#/' }, l);
+        return json({ ok: true, bot: me.result.username });
+      }
+      const ok = await tgSend(t as Tg, { title: tr('test', l), body: tr('testBody', l), url: '/#/' }, l);
+      return json({ ok });
+    }
     const { data: subs } = await sb.from('push_subscriptions').select('*').eq('user_id', u.user.id);
     let ok = 0;
     for (const s of (subs || []) as Sub[]) {
@@ -119,12 +156,16 @@ Deno.serve(async (req) => {
     } catch (e) { return json({ statusCode: (e as { statusCode?: number }).statusCode, message: (e as Error).message }); }
   }
   const { data: subs } = await sb.from('push_subscriptions').select('*');
+  const { data: tgs } = await sb.from('telegram_links').select('*').not('chat_id', 'is', null);
   const byUser = new Map<string, Sub[]>();
+  const tgBy = new Map<string, Tg>(((tgs || []) as Tg[]).map((t) => [t.user_id, t]));
   for (const s of (subs || []) as Sub[]) byUser.set(s.user_id, [...(byUser.get(s.user_id) || []), s]);
+  for (const uid of tgBy.keys()) if (!byUser.has(uid)) byUser.set(uid, []);
   let sent = 0;
   for (const [uid, list] of byUser) {
     const { data: recs } = await sb.from('records').select('tbl,data').eq('user_id', uid).eq('deleted', false).in('tbl', ['tasks', 'calls', 'notes', 'keys', 'vehicles']);
-    const p = list[0].prefs || {};
+    const tg = tgBy.get(uid);
+    const p = list[0]?.prefs || tg?.prefs || {};
     if (quiet(p, now)) continue; // quiet hours: the morning summary covers what was missed
     const evs = events((recs || []) as { tbl: string; data: Rec }[], p, now);
     if (!evs.length) continue;
@@ -137,6 +178,7 @@ Deno.serve(async (req) => {
       ? [{ title: fresh.length + tr('more', l), body: fresh.map((e) => e.title).join(' · ').slice(0, 300), url: '/#/notifications', tag: 'group' }]
       : fresh.map((e) => ({ title: e.title, body: e.body, url: e.url, tag: e.key }));
     for (const s of list) for (const m of msgs) if (await send(cfg, s, m)) sent++;
+    if (tg) for (const m of msgs) if (await tgSend(tg, m, l)) sent++;
   }
   await sb.from('push_sent').delete().lt('sent_at', new Date(now - 30 * 86_400_000).toISOString());
   return json({ sent });
