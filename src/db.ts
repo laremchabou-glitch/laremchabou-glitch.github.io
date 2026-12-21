@@ -224,7 +224,9 @@ export interface CashIn extends Base {
   code: string; // F-0001
   date: number;
   amount: number;
-  from: string; // who gave it (manager)
+  from: string; // who gave it (manager); for a return: who received the money back
+  /** 'return' = remaining cash handed back (money OUT of the fund). Absent = funds received. */
+  kind?: 'return';
   method: 'cash' | 'cheque' | 'transfer';
   reference?: string;
   note?: string;
@@ -240,6 +242,7 @@ export interface CashClose extends Base {
   periodFrom: number;
   opening: number;
   received: number;
+  returned?: number; // cash handed back during the period
   spent: number;
   theoretical: number;
   counted: number;

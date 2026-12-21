@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Plus, Wallet, Camera, ImagePlus, Trash2, X, Receipt, ArrowDownToLine, Lock, AlertTriangle, Copy, Scale, Undo2, Car, User, Store, FileCheck2, FileX2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpFromLine, Plus, Wallet, Camera, ImagePlus, Trash2, X, Receipt, ArrowDownToLine, Lock, AlertTriangle, Copy, Scale, Undo2, Car, User, Store, FileCheck2, FileX2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useApp } from '../store';
 import type { Data } from '../data';
-import { cashPosition, closeCash, createCashIn, createExpense, removeWithUndo, undoLastClose } from '../data';
+import { cashPosition, closeCash, createCashIn, createExpense, isReturn, removeWithUndo, undoLastClose } from '../data';
 import { db, DOC_TYPES, EXPENSE_CATEGORIES, type CashIn, type Expense } from '../db';
 import { useAutosave } from '../autosave';
 import { saveAttachment, useAttachmentURL } from '../attachments';
@@ -157,6 +157,7 @@ export function Cash({ d }: { d: Data }) {
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [withPhotos, setWithPhotos] = useState(true);
   const [fundOpen, setFundOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
 
   const pos = cashPosition(d);
@@ -169,7 +170,8 @@ export function Cash({ d }: { d: Data }) {
     for (const e of list) m.set(dateKey(e.date), [...(m.get(dateKey(e.date)) || []), e]);
     return [...m.values()];
   }, [list]);
-  const low = pos.balance < s.cashLow;
+  const returnedLast = d.cashIns[0]?.kind === 'return' && (d.expenses[0]?.date ?? 0) < d.cashIns[0].date;
+  const low = pos.balance < s.cashLow && !returnedLast;
   const replenish = s.cashFloat > 0 ? Math.max(0, s.cashFloat - pos.balance) : pos.openSpent;
 
   const periodBar = (
@@ -197,10 +199,11 @@ export function Cash({ d }: { d: Data }) {
         <div>
           <span className="small">{t('cash.balanceNow')}</span>
           <div className="cash-bal">{fmt.money(pos.balance)}</div>
-          <span className="small">{t('cash.heroLine', { r: fmt.money(pos.received), s: fmt.money(pos.spent) })}</span>
+          <span className="small">{t('cash.heroLine', { r: fmt.money(pos.received), s: fmt.money(pos.spent) })}{pos.returned > 0 && <> · {t('cash.returned')} {fmt.money(pos.returned)}</>}</span>
         </div>
         <div className="cash-hero-btns">
           <button className="btn" onClick={() => setFundOpen(true)}><ArrowDownToLine size={16} /> {t('cash.addFund')}</button>
+          {pos.balance > 0 && <button className="btn" onClick={() => setReturnOpen(true)}><ArrowUpFromLine size={16} /> {t('cash.return')}</button>}
           <button className="btn" onClick={() => setCloseOpen(true)}><Scale size={16} /> {t('cash.doClose')}</button>
         </div>
       </div>
@@ -258,7 +261,7 @@ export function Cash({ d }: { d: Data }) {
             <div className="list card">
               {d.cashIns.map((c) => (
                 <button key={c.id} className="item item-main" onClick={() => nav('cashin/' + c.id)}>
-                  <span className="item-title"><b className="c-green">+ {fmt.money(c.amount)}</b> · {c.from}</span>
+                  <span className="item-title">{isReturn(c) ? <><b className="c-orange">− {fmt.money(c.amount)}</b> · {t('cash.returnLine')} {c.from}</> : <><b className="c-green">+ {fmt.money(c.amount)}</b> · {c.from}</>}</span>
                   <span className="item-meta"><span>{c.code}</span><span>{fmt.date(c.date)}</span><Badge>{t('pm.' + c.method)}</Badge>{c.reference && <span>{c.reference}</span>}{c.photos.length > 0 && <FileCheck2 size={12} className="c-green" />}{c.closeId && <Lock size={12} />}</span>
                 </button>
               ))}
@@ -298,6 +301,7 @@ export function Cash({ d }: { d: Data }) {
       )}
 
       <FundSheet open={fundOpen} onClose={() => setFundOpen(false)} d={d} />
+      <FundSheet open={returnOpen} onClose={() => setReturnOpen(false)} d={d} mode="return" />
       <CloseSheet open={closeOpen} onClose={() => setCloseOpen(false)} d={d} />
     </Page>
   );
@@ -368,8 +372,10 @@ function Analysis({ d, from, to }: { d: Data; from: number; to: number }) {
 
 /* --------------------------- fund received --------------------------- */
 
-function FundSheet({ open, onClose, d }: { open: boolean; onClose: () => void; d: Data }) {
-  const { t, toast, nav, s } = useApp();
+function FundSheet({ open, onClose, d, mode = 'in' }: { open: boolean; onClose: () => void; d: Data; mode?: 'in' | 'return' }) {
+  const ret = mode === 'return';
+  const { t, toast, nav, s, fmt } = useApp();
+  const bal = cashPosition(d).balance;
   const [amount, setAmount] = useState<number>();
   const [from, setFrom] = useState('');
   const [date, setDate] = useState<number | undefined>(now());
@@ -379,29 +385,31 @@ function FundSheet({ open, onClose, d }: { open: boolean; onClose: () => void; d
   const [photos, setPhotos] = useState<string[]>([]);
   useEffect(() => {
     if (!open) return;
-    const lastFrom = d.cashIns[0]?.from || '';
-    setAmount(s.cashFloat > 0 ? Math.max(0, Math.round((s.cashFloat - cashPosition(d).balance) * 100) / 100) || undefined : undefined);
+    const lastFrom = d.cashIns.find((c) => !isReturn(c))?.from || d.cashIns[0]?.from || '';
+    // a return proposes the whole remaining balance; funds received propose what refills the float
+    setAmount(ret ? (bal > 0 ? bal : undefined) : s.cashFloat > 0 ? Math.max(0, Math.round((s.cashFloat - bal) * 100) / 100) || undefined : undefined);
     setFrom(lastFrom); setDate(now()); setMethod('cash'); setRef(''); setNote(''); setPhotos([]);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Sheet open={open} onClose={onClose} title={t('cash.addFund')} footer={
-      <button className="btn primary big grow" disabled={!amount || amount <= 0 || !from.trim()} onClick={async () => {
-        const c = await createCashIn({ amount: amount!, from: from.trim(), date: date || now(), method, reference: ref || undefined, note: note || undefined, photos });
+    <Sheet open={open} onClose={onClose} title={t(ret ? 'cash.returnTitle' : 'cash.addFund')} footer={
+      <button className="btn primary big grow" disabled={!amount || amount <= 0 || !from.trim() || (ret && amount > bal + 0.001)} onClick={async () => {
+        const c = await createCashIn({ amount: amount!, from: from.trim(), date: date || now(), method, reference: ref || undefined, note: note || undefined, photos, ...(ret ? { kind: 'return' as const } : {}) });
         onClose();
-        toast(t('cash.fundSaved'), { undo: async () => { await db.cashIns.delete(c.id); await db.attachments.bulkDelete(c.photos); } });
+        toast(t(ret ? 'cash.returnSaved' : 'cash.fundSaved'), { undo: async () => { await db.cashIns.delete(c.id); await db.attachments.bulkDelete(c.photos); } });
         void nav;
       }}>{t('save')}</button>
     }>
-      <p className="hint">{t('cash.fundsHint')}</p>
-      <Field label={t('cash.amount') + ' *'}><MoneyInput big autoFocus value={amount} onChange={setAmount} /></Field>
-      <Field label={t('cash.givenBy') + ' *'}><PersonInput value={from} onChange={setFrom} data={d} placeholder={t('cash.givenByPh')} /></Field>
+      <p className="hint">{t(ret ? 'cash.returnHelp' : 'cash.fundsHint')}</p>
+      <Field label={t('cash.amount') + ' *'} hint={ret ? t('cash.balanceNow') + ' : ' + fmt.money(bal) + (amount != null && amount <= bal ? ' · ' + t('cash.balanceAfter') + ' : ' + fmt.money(Math.round((bal - amount) * 100) / 100) : '') : undefined}><MoneyInput big autoFocus value={amount} onChange={setAmount} /></Field>
+      {ret && amount != null && amount > bal + 0.001 && <p className="small c-red">{t('cash.returnTooMuch', { v: fmt.money(bal) })}</p>}
+      <Field label={t(ret ? 'cash.returnTo' : 'cash.givenBy') + ' *'}><PersonInput value={from} onChange={setFrom} data={d} placeholder={t('cash.givenByPh')} /></Field>
       <div className="grid2">
         <Field label={t('f.date')}><DateTimeInput value={date} onChange={setDate} /></Field>
         <Field label={t('cash.method')}><Chips small value={method} onChange={setMethod} options={(['cash', 'cheque', 'transfer'] as const).map((m) => ({ v: m, label: t('pm.' + m) }))} /></Field>
       </div>
       <Field label={t('cash.reference')}><input className="input" value={ref} onChange={(e) => setRef(e.target.value)} placeholder={t('cash.referencePh')} /></Field>
       <Field label={t('f.notes')}><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-      <Field label={t('cash.fundPhoto')}><PhotoStrip ids={photos} onChange={setPhotos} /></Field>
+      <Field label={t(ret ? 'cash.returnPhoto' : 'cash.fundPhoto')}><PhotoStrip ids={photos} onChange={setPhotos} /></Field>
     </Sheet>
   );
 }
@@ -413,14 +421,14 @@ export function CashInDetail({ d, id }: { d: Data; id: string }) {
   if (!stored || !c) return <Page title={t('cash.fundsReceived')} back><Empty text={t('notFound')} /></Page>;
   const locked = !!stored.closeId;
   return (
-    <Page title={c.code + ' · ' + fmt.money(c.amount)} back sub={<span className="small muted">{t('cash.fundsReceived')} · {t('autosave')}</span>}>
+    <Page title={c.code + ' · ' + (isReturn(c) ? '− ' : '') + fmt.money(c.amount)} back sub={<span className="small muted">{t(isReturn(c) ? 'cash.returnTitle' : 'cash.fundsReceived')} · {t('autosave')}</span>}>
       {locked && <div className="banner blue static"><Lock size={16} /> {t('cash.lockedBanner', { v: d.cashCloses.find((x) => x.id === stored.closeId)?.code || '' })}</div>}
       <div className="actions-bar">
         <button className="btn danger-ghost" disabled={locked} onClick={async () => { if (await confirm(t('confirmDelete', { v: c.code + ' ' + fmt.money(c.amount) }), { danger: true, okLabel: t('delete') })) { const undo = await removeWithUndo('cashIns', id); back(); toast(t('deleted'), { undo }); } }}><Trash2 size={16} /> {t('delete')}</button>
       </div>
       <Card>
         <Field label={t('cash.amount')}><MoneyInput big value={c.amount} disabled={locked} onChange={(v) => v != null && v > 0 && set({ amount: v })} /></Field>
-        <Field label={t('cash.givenBy')}><PersonInput value={c.from} onChange={(v) => set({ from: v })} data={d} /></Field>
+        <Field label={t(isReturn(c) ? 'cash.returnTo' : 'cash.givenBy')}><PersonInput value={c.from} onChange={(v) => set({ from: v })} data={d} /></Field>
         <div className="grid2">
           <Field label={t('f.date')}><DateTimeInput value={c.date} onChange={(v) => v && !locked && set({ date: v })} /></Field>
           <Field label={t('cash.method')}><Chips small value={c.method} onChange={(v) => set({ method: v })} options={(['cash', 'cheque', 'transfer'] as const).map((m) => ({ v: m, label: t('pm.' + m) }))} /></Field>

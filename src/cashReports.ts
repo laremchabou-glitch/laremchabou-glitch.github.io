@@ -1,5 +1,5 @@
 import type { Data } from './data';
-import { cashPosition } from './data';
+import { cashPosition, isReturn } from './data';
 import type { Fmt, T } from './i18n';
 import type { Report, AnnexImage } from './export';
 import type { CashClose, Expense } from './db';
@@ -52,7 +52,8 @@ function byCategory(list: Expense[], t: T, fmt: Fmt) {
 export function expenseStatement(d: Data, f: CashFilters, t: T, fmt: Fmt, me: string): Report {
   const list = filterExpenses(d, f);
   const a = startOfDay(f.from), b = endOfDay(f.to);
-  const ins = d.cashIns.filter((c) => c.date >= a && c.date <= b);
+  const moves = d.cashIns.filter((c) => c.date >= a && c.date <= b);
+  const ins = moves.filter((c) => !isReturn(c)), rets = moves.filter(isReturn);
   const pos = cashPosition(d);
   const byDay = new Map<string, Expense[]>();
   for (const e of list) byDay.set(dateKey(e.date), [...(byDay.get(dateKey(e.date)) || []), e]);
@@ -66,6 +67,7 @@ export function expenseStatement(d: Data, f: CashFilters, t: T, fmt: Fmt, me: st
       [t('cash.paidFromFund'), fmt.money(sum(list.filter((e) => e.fromCash)))],
       [t('cash.paidOther'), fmt.money(sum(list.filter((e) => !e.fromCash)))],
       [t('cash.receivedPeriod'), fmt.money(sum(ins))],
+      ...(rets.length ? [[t('cash.returnedPeriod'), fmt.money(sum(rets))] as [string, string]] : []),
       [t('cash.missingProof'), list.filter((e) => !e.photos.length).length],
       [t('cash.balanceNow'), fmt.money(pos.balance)]
     ],
@@ -73,7 +75,8 @@ export function expenseStatement(d: Data, f: CashFilters, t: T, fmt: Fmt, me: st
       { heading: t('cash.expenses'), columns: expenseCols(t), rows: expenseRows(d, list, t, fmt), foot: ['', '', t('rep.total'), '', '', '', '', '', fmt.money(sum(list)), ''] },
       { heading: t('cash.byCategory'), columns: [t('f.category'), t('cash.count'), t('cash.amount'), '%'], rows: byCategory(list, t, fmt) },
       { heading: t('cash.byDay'), columns: [t('f.date'), t('cash.count'), t('cash.amount')], rows: [...byDay.entries()].map(([k, l]) => [fmt.date(l[0].date), l.length, fmt.money(sum(l))]) },
-      { heading: t('cash.fundsReceived'), columns: [t('cash.piece'), t('f.date'), t('cash.givenBy'), t('cash.method'), t('cash.reference'), t('cash.amount')], rows: ins.sort((x, y) => x.date - y.date).map((c) => [c.code, fmt.date(c.date), c.from, t('pm.' + c.method), c.reference || '', fmt.money(c.amount)]) }
+      { heading: t('cash.fundsReceived'), columns: [t('cash.piece'), t('f.date'), t('cash.givenBy'), t('cash.method'), t('cash.reference'), t('cash.amount')], rows: ins.sort((x, y) => x.date - y.date).map((c) => [c.code, fmt.date(c.date), c.from, t('pm.' + c.method), c.reference || '', fmt.money(c.amount)]) },
+      ...(rets.length ? [{ heading: t('cash.returns'), columns: [t('cash.piece'), t('f.date'), t('cash.returnTo'), t('cash.method'), t('cash.reference'), t('cash.amount')], rows: rets.sort((x, y) => x.date - y.date).map((c) => [c.code, fmt.date(c.date), c.from, t('pm.' + c.method), c.reference || '', '− ' + fmt.money(c.amount)]) }] : [])
     ],
     signatures: [t('sig.prepared') + (me ? ' : ' + me : ''), t('sig.checked'), t('sig.approved')]
   };
@@ -84,7 +87,9 @@ export function cashBook(d: Data, f: CashFilters, t: T, fmt: Fmt, me: string): R
   const a = startOfDay(f.from), b = endOfDay(f.to);
   type Mv = { at: number; code: string; label: string; inn: number; out: number };
   const all: Mv[] = [
-    ...d.cashIns.map((c) => ({ at: c.date, code: c.code, label: `${t('cash.fundFrom')} ${c.from}${c.reference ? ' — ' + c.reference : ''}`, inn: c.amount, out: 0 })),
+    ...d.cashIns.map((c) => isReturn(c)
+      ? { at: c.date, code: c.code, label: `${t('cash.returnLine')} ${c.from}${c.reference ? ' — ' + c.reference : ''}`, inn: 0, out: c.amount }
+      : { at: c.date, code: c.code, label: `${t('cash.fundFrom')} ${c.from}${c.reference ? ' — ' + c.reference : ''}`, inn: c.amount, out: 0 }),
     ...d.expenses.filter((e) => e.fromCash).map((e) => ({ at: e.date, code: e.code, label: `${e.description}${e.supplier ? ' — ' + e.supplier : ''}${e.voucherNo ? ' (' + e.voucherNo + ')' : ''}`, inn: 0, out: e.amount })),
     ...d.cashCloses.filter((c) => c.gap).map((c) => ({ at: c.at, code: c.code, label: t('cash.gapLine'), inn: c.gap > 0 ? c.gap : 0, out: c.gap < 0 ? -c.gap : 0 }))
   ].sort((x, y) => x.at - y.at || x.code.localeCompare(y.code));
@@ -117,6 +122,7 @@ export function closeReport(d: Data, c: CashClose, t: T, fmt: Fmt, me: string, f
     summary: [
       [t('cash.opening'), fmt.money(c.opening)],
       [t('cash.in'), fmt.money(c.received)],
+      ...(c.returned ? [[t('cash.returned'), fmt.money(c.returned)] as [string, string]] : []),
       [t('cash.out'), fmt.money(c.spent)],
       [t('cash.theoretical'), fmt.money(c.theoretical)],
       [t('cash.counted'), fmt.money(c.counted)],
@@ -128,7 +134,7 @@ export function closeReport(d: Data, c: CashClose, t: T, fmt: Fmt, me: string, f
     sections: [
       { heading: t('cash.expenses'), columns: expenseCols(t), rows: expenseRows(d, list, t, fmt), foot: ['', '', t('rep.total'), '', '', '', '', '', fmt.money(sum(list)), ''] },
       { heading: t('cash.byCategory'), columns: [t('f.category'), t('cash.count'), t('cash.amount'), '%'], rows: byCategory(list, t, fmt) },
-      { heading: t('cash.fundsReceived'), columns: [t('cash.piece'), t('f.date'), t('cash.givenBy'), t('cash.amount')], rows: ins.map((x) => [x.code, fmt.date(x.date), x.from, fmt.money(x.amount)]) }
+      { heading: t('cash.fundsReceived'), columns: [t('cash.piece'), t('f.date'), t('cash.givenBy'), t('cash.amount')], rows: ins.map((x) => [x.code, fmt.date(x.date), (isReturn(x) ? t('cash.returnLine') + ' ' : '') + x.from, (isReturn(x) ? '− ' : '') + fmt.money(x.amount)]) }
     ],
     signatures: [t('sig.custodian') + (me ? ' : ' + me : ''), t('sig.checked'), t('sig.approved')]
   };

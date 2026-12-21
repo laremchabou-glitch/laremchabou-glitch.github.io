@@ -90,7 +90,8 @@ export function computeAlerts(d: Data, s: Settings, t: T, fmt: Fmt, weeklyReview
   if (s.notif.cash && (d.expenses.length || d.cashIns.length)) {
     const p = cashPosition(d);
     if (p.balance < 0) out.push({ id: 'cash-neg', cat: 'cash', level: 'critical', title: t('al.cashNeg', { v: fmt.money(-p.balance) }), link: 'cash' });
-    else if (p.balance < s.cashLow) out.push({ id: 'cash-low', cat: 'cash', level: 'warning', title: t('al.cashLow', { v: fmt.money(p.balance) }), link: 'cash' });
+    // after handing the remaining cash back, an empty fund is expected: no "low balance" alert
+    else if (p.balance < s.cashLow && !(d.cashIns[0]?.kind === 'return' && (d.expenses[0]?.date ?? 0) < d.cashIns[0].date)) out.push({ id: 'cash-low', cat: 'cash', level: 'warning', title: t('al.cashLow', { v: fmt.money(p.balance) }), link: 'cash' });
     const old = p.missing.filter((e) => at - e.createdAt > DAY);
     if (old.length) out.push({ id: 'cash-proof', cat: 'cash', level: 'warning', title: t('al.cashProof', { n: old.length }), detail: fmt.money(old.reduce((x, e) => x + e.amount, 0)), link: 'cash' });
     if (s.cashMax > 0) for (const e of d.expenses.filter((e) => !e.closeId && e.amount > s.cashMax)) out.push({ id: 'cash-max-' + e.id, cat: 'cash', level: 'info', title: t('al.cashMax', { v: e.description }), detail: fmt.money(e.amount), link: 'expense/' + e.id });

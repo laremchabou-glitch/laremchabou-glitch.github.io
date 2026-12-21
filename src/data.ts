@@ -297,28 +297,33 @@ export async function createExpense(p: Partial<Expense> & { amount: number; desc
   await db.expenses.put(e);
   return e;
 }
+/** A fund movement that gives money back (restitution du reliquat). */
+export const isReturn = (c: Pick<CashIn, 'kind'>) => c.kind === 'return';
+
 export async function createCashIn(p: Partial<CashIn> & { amount: number; from: string }): Promise<CashIn> {
-  const c: CashIn = { id: uid(), code: await nextCode('F'), date: now(), method: 'cash', photos: [], createdAt: now(), ...p };
+  const c: CashIn = { id: uid(), code: await nextCode(p.kind === 'return' ? 'RS' : 'F'), date: now(), method: 'cash', photos: [], createdAt: now(), ...p };
   await db.cashIns.put(c);
   return c;
 }
 
 /** Cash position. Balance = funds received − expenses paid from the fund + counting gaps recorded at arrêtés. */
 export function cashPosition(d: Pick<Data, 'expenses' | 'cashIns' | 'cashCloses'>) {
-  const received = d.cashIns.reduce((s, c) => s + c.amount, 0);
+  const received = d.cashIns.filter((c) => !isReturn(c)).reduce((s, c) => s + c.amount, 0);
+  const returned = d.cashIns.filter(isReturn).reduce((s, c) => s + c.amount, 0);
   const spent = d.expenses.filter((e) => e.fromCash).reduce((s, e) => s + e.amount, 0);
   const gaps = d.cashCloses.reduce((s, c) => s + c.gap, 0);
   const last = d.cashCloses[0]; // sorted newest first
   const openExp = d.expenses.filter((e) => !e.closeId && e.fromCash);
   const openIns = d.cashIns.filter((c) => !c.closeId);
   const openSpent = openExp.reduce((s, e) => s + e.amount, 0);
-  const openReceived = openIns.reduce((s, c) => s + c.amount, 0);
+  const openReceived = openIns.filter((c) => !isReturn(c)).reduce((s, c) => s + c.amount, 0);
+  const openReturned = openIns.filter(isReturn).reduce((s, c) => s + c.amount, 0);
   const opening = last ? last.counted : 0;
   return {
-    received, spent, gaps,
-    balance: Math.round((received - spent + gaps) * 100) / 100,
-    last, opening, openExp, openIns, openSpent, openReceived,
-    theoretical: Math.round((opening + openReceived - openSpent) * 100) / 100,
+    received, returned, spent, gaps,
+    balance: Math.round((received - returned - spent + gaps) * 100) / 100,
+    last, opening, openExp, openIns, openSpent, openReceived, openReturned,
+    theoretical: Math.round((opening + openReceived - openReturned - openSpent) * 100) / 100,
     missing: d.expenses.filter((e) => !e.photos.length)
   };
 }
@@ -329,7 +334,7 @@ export async function closeCash(d: Data, counted: number, note?: string): Promis
   const c: CashClose = {
     id: uid(), code: await nextCode('AR'), at: now(),
     periodFrom: p.last?.at ?? Math.min(now(), ...p.openExp.map((e) => e.date), ...p.openIns.map((x) => x.date)),
-    opening: p.opening, received: p.openReceived, spent: p.openSpent, theoretical: p.theoretical,
+    opening: p.opening, received: p.openReceived, returned: p.openReturned, spent: p.openSpent, theoretical: p.theoretical,
     counted, gap: Math.round((counted - p.theoretical) * 100) / 100, note,
     expenseIds: d.expenses.filter((e) => !e.closeId).map((e) => e.id), cashInIds: p.openIns.map((x) => x.id)
   };
