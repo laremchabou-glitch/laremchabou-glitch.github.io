@@ -299,6 +299,7 @@ export const STRINGS: Record<string, [string, string, string]> = {
   'rt.evening': ['Fin de journée, 15 min avant la fin du travail', 'End of day, 15 min before work ends', 'نهاية اليوم قبل نهاية العمل بـ 15 دقيقة'],
   'rt.charge': ['Appareils à charger, chaque soir à', 'Devices to charge, every evening at', 'الأجهزة التي يجب شحنها، كل مساء الساعة'],
   'rt.help': ['Envoyés seulement s’il reste quelque chose à faire (liste non cochée, appareil non chargé). Heures de travail : Paramètres › Horaires.', 'Sent only when something is left (list not ticked, device not charged). Work hours: Settings › Working hours.', 'تُرسل فقط إن بقي شيء لم يُنجز (قائمة غير مؤشَّرة، جهاز غير مشحون). ساعات العمل: الإعدادات ← Horaires.'],
+  'cash.fundsTab': ['Reçus / rendus', 'Received / returned', 'المستلَم / المُرجَع'],
   'cash.return': ['Rendre le reliquat', 'Return remaining cash', 'إرجاع المبلغ المتبقي'],
   'cash.returnTitle': ['Restitution du reliquat', 'Return of remaining cash', 'إرجاع المبلغ المتبقي'],
   'cash.returnHelp': ['Rendez à la personne qui vous a remis les fonds l’argent qui reste dans la caisse. Le montant proposé est tout le solde ; vous pouvez le réduire. Photographiez la décharge signée si possible.', 'Give back to the person who handed you the funds the cash still in the fund. The amount proposed is the whole balance; you can lower it. Photograph the signed receipt if possible.', 'أرجِع إلى الشخص الذي سلّمك المبلغ ما تبقى في الصندوق. المبلغ المقترح هو كل الرصيد، ويمكنك إنقاصه. صوّر وصل الاستلام الموقَّع إن أمكن.'],

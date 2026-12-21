@@ -217,7 +217,7 @@ export function Cash({ d }: { d: Data }) {
 
       <Tabs value={tab} onChange={setTab} tabs={[
         { v: 'expenses', label: t('cash.expenses'), count: d.expenses.length },
-        { v: 'funds', label: t('cash.fundsReceived'), count: d.cashIns.length },
+        { v: 'funds', label: t('cash.fundsTab'), count: d.cashIns.length },
         { v: 'closes', label: t('cash.closes'), count: d.cashCloses.length },
         { v: 'analysis', label: t('cash.analysis') }
       ]} />
