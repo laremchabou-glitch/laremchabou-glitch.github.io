@@ -428,3 +428,4 @@ button.tpl { padding: 6px 10px; color: var(--accent); background: var(--accent-s
 .lock-pad button:active { background: var(--surface-2, rgba(37,99,235,.12)); }
 .lock-input { letter-spacing: 6px; font-size: 22px; text-align: center; }
 .confirm-back { z-index: 2100; } /* confirmations also show over the lock screen */
+.fill-btn { margin: -4px 0 10px; gap: 6px; }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, PhoneCall, MessageSquare, ShieldAlert, KeyRound, StickyNote, BellRing, Star, X, Wallet, Mic, Square } from 'lucide-react';
-import { listen, parseUtterance, speechSupported, type Listening, type Parsed } from '../voice';
+import { listen, micPermission, parseUtterance, speechSupported, type Listening, type Parsed } from '../voice';
+import { Sparkles } from 'lucide-react';
 import { useApp, type CaptureType } from '../store';
 import type { Data } from '../data';
 import { addNote, createCall, createExpense, createIncident, createTask, moveKey } from '../data';
@@ -119,14 +120,19 @@ export function QuickCapture({ d }: { d: Data }) {
   const startVoice = async () => {
     if (rec.current) { rec.current.stop(); return; }
     setVMsg(''); setHeard('');
+    const denied = await micPermission();
+    if (denied) { setHeard(null); setVMsg(t('vc.denied') + ' (' + denied + ')\n' + t('vc.keyboard')); return; }
     const l = listen(vLang, setHeard);
     rec.current = l;
     try { applyVoice(parseUtterance(await l.done)); }
     catch (e) {
       const c = (e as Error).message;
-      setVMsg(t(c === 'not-allowed' || c === 'service-not-allowed' ? 'vc.denied' : c === 'network' ? 'vc.network' : c === 'unsupported' ? 'vc.unsupported' : 'vc.noSpeech'));
+      const msg = c === 'not-allowed' || c === 'service-not-allowed' ? 'vc.denied' : c === 'network' ? 'vc.network' : c === 'unsupported' ? 'vc.unsupported' : 'vc.noSpeech';
+      setVMsg(t(msg) + ' (' + c + ')\n' + t('vc.keyboard'));
     } finally { rec.current = null; setHeard(null); }
   };
+  /** Fill the form from the sentence in the text box (typed, or dictated with the keyboard's microphone). */
+  const fillFromText = () => { if (text.trim()) applyVoice(parseUtterance(text)); };
   const setVoiceLang = (v: string) => { setVLang(v); try { localStorage.setItem('ops-voice-lang', v); } catch { /* ignore */ } };
 
   if (!capture) return null;
@@ -217,7 +223,7 @@ export function QuickCapture({ d }: { d: Data }) {
         </div>
       )}
       {heard != null && <div className="voice-live" dir="auto"><span className="voice-dot" /> {heard || t('vc.listening')}</div>}
-      {heard == null && vMsg && <div className="voice-msg small" dir="auto">{vMsg}</div>}
+      {heard == null && vMsg && <div className="voice-msg small" dir="auto" style={{ whiteSpace: 'pre-line' }}>{vMsg}</div>}
       <div className="qc-types">
         {TYPES.map(({ v, icon: I }) => (
           <button key={v} className={'qc-type' + (type === v ? ' on' : '')} onClick={() => setType(v)}>
@@ -267,6 +273,9 @@ export function QuickCapture({ d }: { d: Data }) {
           placeholder={t('qc.ph.' + type)}
         />
       </Field>
+      {needsText && text.trim().length > 6 && (
+        <button type="button" className="btn small fill-btn" onClick={fillFromText}><Sparkles size={15} /> {t('vc.fill')}</button>
+      )}
 
       {tpls.length > 0 && (
         <div className="tpl-row">

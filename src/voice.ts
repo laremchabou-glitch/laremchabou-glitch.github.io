@@ -21,6 +21,15 @@ export const speechSupported = () => !!Ctor();
 export type Listening = { stop: () => void; done: Promise<string> };
 
 /** Start listening; `onText` gets the words as they are recognised. Resolves with the final text. */
+/** Ask for the microphone first: in an installed app the speech service often fails silently without it. */
+export async function micPermission(): Promise<string | null> {
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    st.getTracks().forEach((tr) => tr.stop());
+    return null;
+  } catch (e) { return (e as DOMException).name || 'mic'; }
+}
+
 export function listen(lang: string, onText: (t: string) => void): Listening {
   const C = Ctor();
   if (!C) return { stop: () => undefined, done: Promise.reject(new Error('unsupported')) };
@@ -33,9 +42,10 @@ export function listen(lang: string, onText: (t: string) => void): Listening {
       onText(text);
     };
     r.onerror = (e) => { err = e.error; };
-    r.onend = () => (text ? resolve(text) : reject(new Error(err || 'no-speech')));
+    r.onend = () => { clearTimeout(guard); text ? resolve(text) : reject(new Error(err || 'no-speech')); };
   });
-  r.start();
+  const guard = setTimeout(() => { try { r.stop(); } catch { /* ignore */ } }, 12_000);
+  try { r.start(); } catch (e) { clearTimeout(guard); return { stop: () => undefined, done: Promise.reject(new Error((e as Error).name || 'start')) }; }
   return { stop: () => r.stop(), done };
 }
 
