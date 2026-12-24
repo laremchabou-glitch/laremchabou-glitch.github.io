@@ -160,3 +160,22 @@ Les rappels peuvent arriver **même quand l’application est fermée** : le clo
 Les heures calmes, la langue et les catégories de notifications choisies sont respectées.
 
 **Montre connectée (Haino Teko, etc.) :** dans l’application compagnon de la montre, autorisez les notifications de *Chrome* et d’*AM Operations*. La montre vibre alors à chaque rappel. Le bouton *Appeler* d’un appel passe par la montre si elle gère les appels Bluetooth.
+
+## Boutons dans Telegram
+
+Sous chaque rappel Telegram : **✅ Fait**, **⏰ +1 h** (reporter d’une heure) et **Ouvrir**. Les check-lists ont **✅ Tout coché**, et le rappel de charge a **🔋 Tout chargé**. Le changement est enregistré dans le cloud, puis le téléphone le récupère à la prochaine synchronisation. Une modification faite entre-temps sur le téléphone reste prioritaire.
+
+## Dictée vocale
+
+Dans la saisie rapide (+), touchez **🎤 Dicter**, choisissez la langue (العربية / Français), puis parlez. Exemples :
+- « اشتريت زيت محرك 4500 دينار من محطة نفطال » → dépense de 4 500 DA, fournisseur « محطة نفطال », catégorie lubrifiants ;
+- « ذكرني غدا الساعة 10 نجيب الوثائق » → rappel demain à 10 h ;
+- « appeler Farid à 16h30 pour le véhicule » → appel à rappeler à 16 h 30.
+
+Vérifiez toujours les champs avant d’enregistrer. La dictée demande Internet.
+
+## Verrouillage
+
+Pour l’activer : Paramètres › Verrouillage de l’application. Choisissez un code de 4 à 6 chiffres, puis ajoutez l’empreinte si le téléphone le permet. Choisissez aussi le délai avant reverrouillage (immédiat, 1, 5 ou 15 min). Le code reste sur le téléphone et fonctionne hors ligne.
+
+**Code oublié ?** Les données du téléphone sont effacées et vous êtes déconnecté. Reconnectez-vous ensuite : tout ce qui a été synchronisé revient du cloud.

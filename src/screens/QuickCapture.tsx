@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CheckSquare, PhoneCall, MessageSquare, ShieldAlert, KeyRound, StickyNote, BellRing, Star, X, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckSquare, PhoneCall, MessageSquare, ShieldAlert, KeyRound, StickyNote, BellRing, Star, X, Wallet, Mic, Square } from 'lucide-react';
+import { listen, parseUtterance, speechSupported, type Listening, type Parsed } from '../voice';
 import { useApp, type CaptureType } from '../store';
 import type { Data } from '../data';
 import { addNote, createCall, createExpense, createIncident, createTask, moveKey } from '../data';
@@ -73,6 +74,12 @@ export function QuickCapture({ d }: { d: Data }) {
   const [benef, setBenef] = useState('');
   const [fromCash, setFromCash] = useState(true);
   const [docType, setDocType] = useState<DocType>('ticket');
+  // voice capture
+  const [vLang, setVLang] = useState(() => { try { return localStorage.getItem('ops-voice-lang') || 'ar-DZ'; } catch { return 'ar-DZ'; } });
+  const [heard, setHeard] = useState<string | null>(null);
+  const [vMsg, setVMsg] = useState('');
+  const rec = useRef<Listening | null>(null);
+  const pendingAt = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!capture) return;
@@ -82,9 +89,12 @@ export function QuickCapture({ d }: { d: Data }) {
     setCaller(''); setPhone(''); setCallback(false); setLocation(''); setKeyId(capture.keyId); setKeyAction('handover'); setPerson(''); setDecision(false); setMore(false);
     setAmount(undefined); setXcat('fuel'); setSupplier(''); setVoucher(''); setPhotos([]); setBenef(''); setFromCash(true); setDocType(d.expenses[0]?.docType && d.expenses[0].docType !== 'none' ? d.expenses[0].docType : 'ticket');
     void getMeta<Record<string, string[]>>('templates', {}).then(setCustTpl);
+    setHeard(null); setVMsg('');
+    return () => { rec.current?.stop(); rec.current = null; };
   }, [capture]);
 
   useEffect(() => {
+    if (pendingAt.current) { setWhen('custom'); setCustom(pendingAt.current); pendingAt.current = undefined; if (type === 'call') setCallback(true); return; }
     // sensible default per type
     if (type === 'reminder') setWhen('1h');
     else if (type === 'call') { setCallback(true); setWhen('1h'); }
@@ -92,6 +102,33 @@ export function QuickCapture({ d }: { d: Data }) {
   }, [type]);
 
   const keyOpts = useMemo(() => d.keys.filter((k) => k.status !== 'archived').map((k) => ({ id: k.id, label: k.description, sub: `${k.code} · ${t('ks.' + k.status)} · ${k.holder}` })), [d.keys, t]);
+  const applyVoice = (p: Parsed) => {
+    if (p.at) { if (p.type === type) { setWhen('custom'); setCustom(p.at); } else pendingAt.current = p.at; }
+    setType(p.type);
+    setText(p.text);
+    if (p.type === 'expense') {
+      if (p.amount) setAmount(p.amount);
+      if (p.supplier) setSupplier(p.supplier);
+      if (p.beneficiary) setBenef(p.beneficiary);
+      if (p.category) setXcat(p.category);
+    }
+    if (p.type === 'call') { setCaller(p.caller || ''); setCallback(true); }
+    const bits = [t('qc.' + p.type), p.amount ? p.amount.toLocaleString('fr-FR') + ' DA' : '', p.supplier || '', p.caller || '', p.at ? new Date(p.at).toLocaleString(s.lang === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''].filter(Boolean);
+    setVMsg(t('vc.understood', { v: bits.join(' · ') }));
+  };
+  const startVoice = async () => {
+    if (rec.current) { rec.current.stop(); return; }
+    setVMsg(''); setHeard('');
+    const l = listen(vLang, setHeard);
+    rec.current = l;
+    try { applyVoice(parseUtterance(await l.done)); }
+    catch (e) {
+      const c = (e as Error).message;
+      setVMsg(t(c === 'not-allowed' || c === 'service-not-allowed' ? 'vc.denied' : c === 'network' ? 'vc.network' : c === 'unsupported' ? 'vc.unsupported' : 'vc.noSpeech'));
+    } finally { rec.current = null; setHeard(null); }
+  };
+  const setVoiceLang = (v: string) => { setVLang(v); try { localStorage.setItem('ops-voice-lang', v); } catch { /* ignore */ } };
+
   if (!capture) return null;
 
   const needsText = type !== 'key';
@@ -171,6 +208,16 @@ export function QuickCapture({ d }: { d: Data }) {
         </div>
       }
     >
+      {speechSupported() && (
+        <div className="voice-row">
+          <button type="button" className={'btn voice-btn' + (heard != null ? ' on' : '')} onClick={() => void startVoice()}>
+            {heard != null ? <Square size={18} /> : <Mic size={18} />} {heard != null ? t('vc.stop') : t('vc.dictate')}
+          </button>
+          <Chips small value={vLang} onChange={setVoiceLang} options={[{ v: 'ar-DZ', label: 'العربية' }, { v: 'fr-FR', label: 'Français' }]} />
+        </div>
+      )}
+      {heard != null && <div className="voice-live" dir="auto"><span className="voice-dot" /> {heard || t('vc.listening')}</div>}
+      {heard == null && vMsg && <div className="voice-msg small" dir="auto">{vMsg}</div>}
       <div className="qc-types">
         {TYPES.map(({ v, icon: I }) => (
           <button key={v} className={'qc-type' + (type === v ? ' on' : '')} onClick={() => setType(v)}>

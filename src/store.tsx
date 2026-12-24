@@ -177,7 +177,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ))}
       </div>
       {confirmReq && (
-        <div className="modal-back" onClick={() => { confirmReq.resolve(false); setConfirmReq(null); }}>
+        <div className="modal-back confirm-back" onClick={() => { confirmReq.resolve(false); setConfirmReq(null); }}>
           <div className="modal small" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
             <p className="confirm-msg">{confirmReq.msg}</p>
             <div className="row end gap">

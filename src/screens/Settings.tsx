@@ -1,3 +1,5 @@
+import { bioAvailable, disableLock, dropBio, enableLock, enrollBio, lockCfg, lockNow, setLockDelay } from '../lock';
+import { Lock as LockIcon } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, Trash2, Database, ShieldCheck, Bell, Globe, Palette, User, Clock, FlaskConical, Info, HardDrive } from 'lucide-react';
@@ -130,6 +132,7 @@ export function Settings() {
 
       <div id="sync"><CloudCard /></div>
 
+      <LockCard />
       <Card title={t('set.data')} icon={<Database size={18} />}>
         <p className="small"><ShieldCheck size={14} className="c-green" /> {cloud.signedIn ? t('set.privacyCloud') : t('set.privacy')}</p>
         <p className="small muted">{t('set.lastBackup')}: <b>{lastBackup ? fmt.dt(lastBackup) : t('never')}</b>{usage && <> · {t('set.usage')}: {usage}</>}</p>
@@ -337,5 +340,63 @@ function RoutineBlock() {
         {r.charge && <input className="input" type="time" style={{ width: 120 }} value={r.chargeAt} onChange={(e) => upd({ chargeAt: e.target.value || '20:00' })} />}
       </div>
     </div>
+  );
+}
+
+/** App lock: PIN (+ fingerprint when the phone has one), delay before locking again. */
+function LockCard() {
+  const { t, toast, confirm } = useApp();
+  const [cfg, setCfg] = useState(lockCfg());
+  const [step, setStep] = useState<'idle' | 'new' | 'again'>('idle');
+  const [pin1, setPin1] = useState('');
+  const [pin2, setPin2] = useState('');
+  const [bio, setBio] = useState(false);
+  useEffect(() => { void bioAvailable().then(setBio); }, []);
+  const refresh = () => setCfg(lockCfg());
+  const valid = (p: string) => /^\d{4,6}$/.test(p);
+  const addBio = async () => {
+    try { if (await enrollBio()) { toast(t('lk.bioOn')); refresh(); } else toast(t('lk.bioFail')); }
+    catch (e) { console.error(e); toast(t('lk.bioFail')); }
+  };
+  return (
+    <Card title={t('lk.title')} icon={<LockIcon size={18} />}>
+      <p className="small muted">{t('lk.help')}</p>
+      {!cfg && step === 'idle' && <button className="btn primary" onClick={() => { setPin1(''); setPin2(''); setStep('new'); }}>{t('lk.enable')}</button>}
+      {step !== 'idle' && (
+        <>
+          <Field label={step === 'new' ? t('lk.newPin') : t('lk.repeatPin')} hint={t('lk.pinHint')}>
+            <input className="input lock-input" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" maxLength={6} autoFocus dir="ltr"
+              value={step === 'new' ? pin1 : pin2} onChange={(e) => (step === 'new' ? setPin1 : setPin2)(e.target.value.replace(/\D/g, ''))} />
+          </Field>
+          <div className="row gap-s wrap">
+            <button className="btn" onClick={() => setStep('idle')}>{t('cancel')}</button>
+            {step === 'new'
+              ? <button className="btn primary" disabled={!valid(pin1)} onClick={() => setStep('again')}>{t('next')}</button>
+              : <button className="btn primary" disabled={pin2.length < 4} onClick={async () => {
+                  if (pin2 !== pin1) { toast(t('lk.mismatch')); setPin2(''); return; }
+                  await enableLock(pin1, cfg?.delay ?? 60); setStep('idle'); setPin1(''); setPin2(''); refresh(); toast(t('lk.on'));
+                  if (bio && !lockCfg()?.cred && (await confirm(t('lk.askBio'), { okLabel: t('lk.addBio') }))) await addBio();
+                }}>{t('save')}</button>}
+          </div>
+        </>
+      )}
+      {cfg && step === 'idle' && (
+        <>
+          <p className="small c-green">✓ {t('lk.active')}</p>
+          <Field label={t('lk.delay')}>
+            <Chips small value={String(cfg.delay)} onChange={(v) => { setLockDelay(Number(v)); refresh(); }}
+              options={[{ v: '0', label: t('lk.now') }, { v: '60', label: '1 min' }, { v: '300', label: '5 min' }, { v: '900', label: '15 min' }]} />
+          </Field>
+          {bio && (cfg.cred
+            ? <Toggle checked label={t('lk.bio')} onChange={() => { dropBio(); refresh(); }} />
+            : <button className="btn" onClick={() => void addBio()}>{t('lk.addBio')}</button>)}
+          <div className="row gap-s wrap">
+            <button className="btn" onClick={() => lockNow()}><LockIcon size={16} /> {t('lk.lockNow')}</button>
+            <button className="btn" onClick={() => { setPin1(''); setPin2(''); setStep('new'); }}>{t('lk.change')}</button>
+            <button className="btn danger-ghost" onClick={async () => { if (await confirm(t('lk.offConfirm'), { danger: true, okLabel: t('lk.off') })) { disableLock(); refresh(); toast(t('lk.offDone')); } }}>{t('lk.off')}</button>
+          </div>
+        </>
+      )}
+    </Card>
   );
 }

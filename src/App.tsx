@@ -1,3 +1,4 @@
+import { LockScreen } from './lock';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutDashboard, ListTodo, Plus, Briefcase, Menu, Search, Bell, CarFront, PhoneCall, KeyRound, ShieldAlert, Car, Users, Sun, Backpack, StickyNote, FileBarChart, Settings as Cog, Siren, BookOpen, Wallet } from 'lucide-react';
 import { useApp } from './store';
@@ -171,6 +172,7 @@ export function App() {
 
       <QuickCapture d={d} />
       <RecoverySheet />
+      <LockScreen />
     </div>
   );
 }
