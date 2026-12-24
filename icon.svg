@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1530"/>
+      <stop offset="1" stop-color="#1e40af"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- horizon -->
+  <path d="M104 398 H408" stroke="#60a5fa" stroke-width="12" stroke-linecap="round" opacity=".6"/>
+  <!-- A drawn as a drilling derrick -->
+  <path d="M100 360 L164 162 L228 360" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M130 292 H198" stroke="#fff" stroke-width="24" stroke-linecap="round"/>
+  <!-- M -->
+  <path d="M284 360 V170 L348 278 L412 170 V360" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- beacon on top of the derrick -->
+  <circle cx="164" cy="112" r="20" fill="#f59e0b"/>
+</svg>
